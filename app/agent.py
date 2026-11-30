@@ -7,23 +7,27 @@ import os
 import subprocess
 import threading
 import time
-from pathlib import Path
 
 import pywintypes
 import win32file
 import win32pipe
 
+from paths import (
+    APP_DIR,
+    LOG_DIR,
+    PYTHONW,
+    STATE_PATH,
+    STATUS_UI_SCRIPT,
+    WORKER_PID_FILE,
+    WORKER_SCRIPT,
+)
+
 FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 PIPE_NAME = r"\\.\pipe\faceunlock"
 WORKER_PIPE = r"\\.\pipe\faceunlock_worker"
-ROOT = Path(__file__).resolve().parents[1]
-LOG_DIR = ROOT / "logs"
 LOG_PATH = LOG_DIR / "agent.log"
-STATE_PATH = LOG_DIR / "state.json"
-WORKER_PID_FILE = LOG_DIR / "worker.pid"
-WORKER_EXE = ROOT / ".venv" / "Scripts" / "pythonw.exe"
-WORKER_SCRIPT = ROOT / "src" / "worker.py"
-STATUS_UI = ROOT / "src" / "status_ui.py"
+WORKER_EXE = PYTHONW
+STATUS_UI = STATUS_UI_SCRIPT
 
 _worker = None
 _worker_lock = threading.Lock()
@@ -82,7 +86,7 @@ def ensure_worker() -> bool:
         if _worker is None or _worker.poll() is not None:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             _worker = subprocess.Popen([str(WORKER_EXE), str(WORKER_SCRIPT)],
-                                       cwd=str(ROOT / "src"), creationflags=flags)
+                                       cwd=str(APP_DIR), creationflags=flags)
             log(f"worker spawned pid={_worker.pid}")
             write_state()
         deadline = time.time() + 20.0
@@ -197,7 +201,7 @@ def serve(args: argparse.Namespace) -> None:
 def spawn_status_ui() -> None:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     subprocess.Popen([str(WORKER_EXE), str(STATUS_UI), "--agent-pid", str(os.getpid())],
-                     cwd=str(ROOT / "src"), creationflags=flags)
+                     cwd=str(APP_DIR), creationflags=flags)
     log("status ui spawned")
 
 

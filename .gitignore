@@ -1,9 +1,16 @@
+# Python
 .venv/
 __pycache__/
 *.pyc
+
+# 本机数据与日志（含密码、人脸模板，绝不入库）
 data/credential.json
 data/face_template.json
+data/settings.json
+data/impostors/
 logs/
+
+# C++ 构建产物
 cp/*.dll
 cp/*.exe
 cp/*.obj
@@ -11,8 +18,14 @@ cp/*.lib
 cp/*.exp
 cp/*.pdb
 cp/*.ilk
+cp/tests/*.exe
+cp/tests/*.obj
+cp/tests/*.lib
+cp/tests/*.exp
+cp/tests/*.pdb
+
+# 打包中间产物
 installer/stage/
 installer/output/
 installer/face.ico
 installer/make_icon.py
-data/settings.json

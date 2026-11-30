@@ -13,15 +13,22 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
-ROOT = Path(__file__).resolve().parents[1]
-STATE_PATH = ROOT / "logs" / "state.json"
-TEMPLATE_PATH = ROOT / "data" / "face_template.json"
-CONFIG_PATH = ROOT / "data" / "credential.json"
+from paths import (
+    APP_DIR,
+    CREDENTIAL_PATH,
+    ENROLL_SCRIPT,
+    PYTHON,
+    PYTHONW,
+    ROOT,
+    SETTINGS_PATH,
+    STATE_PATH,
+    TEMPLATE_PATH,
+)
+
 PIPE_NAME = r"\\.\pipe\faceunlock"
-ENROLL_SCRIPT = ROOT / "src" / "enroll.py"
-VENV_PYTHONW = ROOT / ".venv" / "Scripts" / "pythonw.exe"
-VENV_PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
-SETTINGS_PATH = ROOT / "data" / "settings.json"
+VENV_PYTHONW = PYTHONW
+VENV_PYTHON = PYTHON
+AGENT_LOG = STATE_PATH.parent / "agent.log"
 
 BG = "#0b0e14"
 CARD = "#121722"
@@ -388,7 +395,7 @@ class Panel:
                     args += ["--camera", str(camera)]
                 self.send_cmd({"cmd": "unload"}, 4000)
                 time.sleep(0.8)
-                proc = subprocess.Popen(args, cwd=str(ROOT / "src"))
+                proc = subprocess.Popen(args, cwd=str(APP_DIR))
                 proc.wait()
                 self.send_cmd({"cmd": "unload"}, 5000)
                 if proc.returncode == 0:
@@ -492,7 +499,7 @@ class Panel:
             self.lbl_uptime.configure(text=f"{hh:02d}:{mm:02d}:{ss:02d}")
         else:
             self.lbl_uptime.configure(text="—")
-        self.log_label.configure(text=tail_lines(ROOT / "logs" / "agent.log", 2) or "—")
+        self.log_label.configure(text=tail_lines(AGENT_LOG, 2) or "—")
         self._draw_bar(total / 500.0)
 
         tpl = read_json(TEMPLATE_PATH)
@@ -505,7 +512,7 @@ class Panel:
             self.lbl_poses.configure(text="—")
             self.lbl_enrolled.configure(text="未录入")
 
-        cfg = read_json(CONFIG_PATH)
+        cfg = read_json(CREDENTIAL_PATH)
         self.lbl_account.configure(
             text=mask_account(cfg.get("username", ""), cfg.get("domain", "")))
 

@@ -6,11 +6,11 @@ import time
 from collections import deque
 from pathlib import Path
 
-_ROOT = Path(__file__).resolve().parents[1]
-_LOG_DIR = _ROOT / "logs"
-_LOG_DIR.mkdir(parents=True, exist_ok=True)
+from paths import LOG_DIR
+
+LOG_DIR.mkdir(parents=True, exist_ok=True)
 if sys.stdout is None:
-    sys.stdout = open(_LOG_DIR / "verify.log", "a", encoding="utf-8", buffering=1)
+    sys.stdout = open(LOG_DIR / "verify.log", "a", encoding="utf-8", buffering=1)
 if sys.stderr is None:
     sys.stderr = sys.stdout
 

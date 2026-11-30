@@ -34,15 +34,15 @@ using namespace Microsoft::WRL;
 static const CLSID CLSID_FaceUnlockCP =
     {0x3f4a8c21, 0x9d6b, 0x4e57, {0x8a, 0x2c, 0x1b, 0x5e, 0x9f, 0x7d, 0x3a, 0x64}};
 
-static const wchar_t* kDefaultConfigPath =
-    L"D:\\Program Files (x86)\\FaceUnlock\\data\\credential.json";
 static const wchar_t* kDefaultPipe = L"\\\\.\\pipe\\faceunlock";
-static const wchar_t* kLogPath =
-    L"D:\\Program Files (x86)\\FaceUnlock\\logs\\cp.log";
 
-static std::wstring g_configPath = kDefaultConfigPath;
+// 安装根目录由 DLL 自身位置推导（<root>\cp\FaceUnlockCP.dll → <root>），
+// 不再写死盘符。HKLM\SOFTWARE\FaceUnlockCP 下的 ConfigPath / LogPath / PipeName
+// 仍可覆盖，便于调试或特殊部署。
+static std::wstring g_rootDir;
+static std::wstring g_configPath;
+static std::wstring g_logPath;
 static std::wstring g_pipe = kDefaultPipe;
-static std::wstring g_logPath = kLogPath;
 static std::string g_authPackage = "Negotiate";
 static std::string g_msgType = "auto";
 
@@ -70,6 +70,33 @@ static std::atomic<bool> g_serialized{false};
 static CREDENTIAL_PROVIDER_USAGE_SCENARIO g_usage = CPUS_LOGON;
 
 // ---------------------------------------------------------------- utilities
+
+static std::wstring ModuleRootDir(HMODULE module) {
+    wchar_t path[MAX_PATH] = {};
+    DWORD n = GetModuleFileNameW(module, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return L"";
+    std::wstring dir(path, n);
+    size_t pos = dir.find_last_of(L"\\/");
+    if (pos == std::wstring::npos) return L"";
+    dir.erase(pos);                                     // ...\<root>\cp
+    pos = dir.find_last_of(L"\\/");
+    if (pos == std::wstring::npos) return L"";
+    dir.erase(pos);                                     // ...\<root>
+    return dir;
+}
+
+static void InitPaths(HMODULE module) {
+    g_rootDir = ModuleRootDir(module);
+    if (g_rootDir.empty()) {
+        g_configPath.clear();
+        g_logPath.clear();
+        return;
+    }
+    g_configPath = g_rootDir + L"\\data\\credential.json";
+    g_logPath = g_rootDir + L"\\logs\\cp.log";
+    std::wstring logDir = g_rootDir + L"\\logs";
+    CreateDirectoryW(logDir.c_str(), nullptr);
+}
 
 static void Log(const wchar_t* fmt, ...) {
     wchar_t buf[1024];
@@ -805,7 +832,10 @@ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv) {
 
 STDAPI DllCanUnloadNow() { return S_FALSE; }
 
-BOOL APIENTRY DllMain(HMODULE, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) DisableThreadLibraryCalls(GetModuleHandleW(nullptr));
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        InitPaths(hModule);
+        DisableThreadLibraryCalls(hModule);
+    }
     return TRUE;
 }

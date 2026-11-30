@@ -1,14 +1,23 @@
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+
 import cv2
 import numpy as np
 
-from face_engine import FaceEngine, USED_INDICES, descriptor_distance, load_template, TEMPLATE_PATH
+from face_engine import (
+    TEMPLATE_PATH,
+    USED_INDICES,
+    FaceEngine,
+    descriptor_distance,
+    load_template,
+)
+from paths import DATA_DIR
 
 
 def main() -> int:
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "data" / "impostors"
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else DATA_DIR / "impostors"
     tpl = load_template(TEMPLATE_PATH)
     cents = [np.asarray(c, dtype=np.float32) for c in tpl["centroids"]]
     engine = FaceEngine()

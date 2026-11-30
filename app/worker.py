@@ -6,20 +6,18 @@ import os
 import threading
 import time
 from collections import deque
-from pathlib import Path
 
 import pywintypes
 import win32file
 import win32pipe
 
+from paths import LOG_DIR, TEMPLATE_PATH, WORKER_PID_FILE
+
 FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 WORKER_PIPE = r"\\.\pipe\faceunlock_worker"
-ROOT = Path(__file__).resolve().parents[1]
-LOG_DIR = ROOT / "logs"
 LOG_PATH = LOG_DIR / "worker.log"
-TEMPLATE_PATH = ROOT / "data" / "face_template.json"
 IDLE_SECONDS = 120.0
-PID_FILE = LOG_DIR / "worker.pid"
+PID_FILE = WORKER_PID_FILE
 _last_use = [time.time()]
 
 

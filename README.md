@@ -9,45 +9,67 @@
 - 锁屏时自动唤醒识别，成功后自动解锁；失败不影响密码/PIN/指纹登录
 - 低内存：常驻父进程约 30 MB；识别工作进程按需启动，闲置 2 分钟自动退出
 - 系统托盘黄色笑脸图标；右键“状态面板”可查看进程、内存、模板参数、最近识别结果
-- 状态面板支持“录入人脸”“测试识别”“释放内存”
-- 摄像头选择：状态面板可扫描本机摄像头并保存，识别、录入、测试均使用所选摄像头
+- 状态面板支持“录入人脸”“测试识别”“释放内存”“摄像头选择”
 - 标准 Windows 安装包（Inno Setup），带卸载程序、开始菜单与“添加/删除程序”条目
 
-## 结构
+## 目录结构
 
 ```
-cp/        C++ 凭据提供程序（COM，锁屏集成）
-src/       Python：agent（轻量父进程/托盘/管道）、worker（识别工作进程）、
-           face_engine（关键点/描述子/匹配）、enroll/verify、status_ui（状态面板）
-models/    MediaPipe face_landmarker.task
-scripts/   注册/卸载/账户配置/首次运行/停止代理
-installer/ Inno Setup 脚本与构建脚本
+app/         运行时（会装进安装目录，只有这些 .py）
+  paths.py     全项目唯一的路径定义：根目录、data、logs、models、模型文件
+  agent.py     常驻父进程：托盘 + 命名管道 + 按需拉起 worker
+  worker.py    识别工作进程（OpenCV + MediaPipe）
+  face_engine.py 关键点 / 描述子 / 模板 / 匹配
+  enroll.py    人脸录入；verify.py 实时验证
+  status_ui.py 状态面板
+cp/          C++ 凭据提供程序（锁屏集成）
+  FaceUnlockCP.cpp / .def / build.bat
+  tests/        CP 与 LSA 的联调小程序（不发布）
+scripts/     安装与运维脚本（会随安装包发布）
+  register.ps1 / unregister.ps1 / stop_agent.ps1
+  setup_credential.ps1 / first_run.ps1 / set_auth.ps1 / start_agent.cmd
+models/      MediaPipe face_landmarker.task
+tools/       开发诊断脚本（不发布）：selftest / camera_test / impostor_test / pipe_client / verify_logon
+installer/   FaceUnlock.iss（安装脚本）与 build.ps1（打包）
 ```
 
-工作方式：
+安装后的目录长这样（只有运行需要的东西）：
 
-1. 锁屏时，Windows 加载 `cp/FaceUnlockCP.dll`，它通过命名管道 `\\.\pipe\faceunlock` 通知常驻代理；
-2. 代理按需拉起识别工作进程（OpenCV + MediaPipe）并转发识别请求；
-3. 识别成功后，凭据提供程序把账户凭据按 LSA 要求的“偏移打包”格式提交，完成解锁；
-4. 工作进程闲置 2 分钟后退出，内存全部释放。
+```
+C:\Program Files\FaceUnlock\
+  app\             Python 源码（运行时）
+  runtime\         Python 虚拟环境
+  models\          模型
+  scripts\         注册/配置脚本
+  cp\FaceUnlockCP.dll
+  data\            密码、人脸模板、摄像头设置（普通用户可写）
+  logs\            运行日志
+```
+
+## 路径约定（不要写死路径）
+
+- 所有路径只在 `app/paths.py` 里算一次：根目录 = `app/` 的上一级，开发时是仓库根，安装后是安装目录。
+- 需要改根目录时用环境变量 `FACEUNLOCK_HOME`，不要再改代码。
+- C++ 凭据提供程序不再写死盘符：由 DLL 自身位置反推安装根目录；仍可用 `HKLM\SOFTWARE\FaceUnlockCP` 下的 `ConfigPath` / `LogPath` / `PipeName` 覆盖。
+- PowerShell 脚本一律用 `-Root` 参数（默认脚本上一级目录），不出现具体盘符。
+- 不要用 `C:\Program Files\PowerShell\7\pwsh.exe` 这类固定解释器路径，统一用系统自带的 `System32\WindowsPowerShell\v1.0\powershell.exe`。
 
 ## 安装
 
-1. 运行 `FaceUnlockSetup-1.0.0.exe`（需要管理员权限）
+1. 运行 `FaceUnlockSetup-1.2.0.exe`（需要管理员权限）
 2. 安装结束时会提示配置：
-   - 输入当前 Windows 账户密码（以 DPAPI 机器级加密保存在本机）
+   - 输入当前 Windows 账户密码（以 DPAPI 机器级加密保存，仅本机可解）
    - 跟随摄像头提示完成多姿态人脸录入
 3. 按 `Win+L` 锁屏，正对摄像头即可自动解锁
 
-> 预编译安装包内的虚拟环境依赖本机的基础 Python（默认 `D:\Parser File\Python`）。在其它机器上请按“从源码构建”重建虚拟环境。
+> 安装包内的虚拟环境来自构建机的 Python（默认 `D:\Parser File\Python`）。换机器构建时按“从源码构建”重建 `.venv` 即可。
 
 ## 使用
 
 - 锁屏后无需操作，正对摄像头 1–2 秒即可自动解锁
 - 托盘右键：状态面板 / 释放内存 / 退出
-- 状态面板：查看内存、阈值、最近识别；录入人脸、测试识别
-- 状态面板“摄像头”卡片：扫描并选择/保存摄像头（切换后会自动重启识别工作进程）
-- 重新录入后，新模板会立即生效（工作进程会被要求重启以加载新模板）
+- 状态面板：查看内存、阈值、最近识别；录入人脸、测试识别、切换摄像头
+- 重新录入后新模板立即生效（识别进程会自动重启）
 
 ## 卸载
 
@@ -60,35 +82,54 @@ installer/ Inno Setup 脚本与构建脚本
 依赖：
 
 - Windows 10/11 x64
-- Visual Studio Build Tools + Windows SDK（编译 C++ 凭据提供程序）
-- Python 3.13（含 pip）
-- `pip install opencv-python mediapipe pywin32 pystray pygrabber`
-- Inno Setup 6（生成安装包）
+- Visual Studio（含 C++ 生成工具与 Windows SDK）
+- Python 3.13
+- Inno Setup 6
 
 步骤：
 
-1. 创建虚拟环境并安装依赖：
+1. 建虚拟环境并装依赖（在仓库根目录）：
    ```powershell
    python -m venv .venv
-   .\.venv\Scripts\python.exe -m pip install opencv-python mediapipe pywin32 pystray pygrabber
+   .\.venv\Scripts\python.exe -m pip install opencv-python mediapipe pywin32 pystray pygrabber pillow
    ```
-2. 编译凭据提供程序：运行 `cp\build.bat`（生成 `cp\FaceUnlockCP.dll`）
-3. 生成安装包：
+2. 编译凭据提供程序（产物留在 `cp\FaceUnlockCP.dll`，不会污染安装目录）：
+   ```powershell
+   cp\build.bat
+   ```
+3. 打包安装程序：
    ```powershell
    powershell -ExecutionPolicy Bypass -File installer\build.ps1
    ```
-4. 产物在 `installer\output\FaceUnlockSetup-1.0.0.exe`
+4. 产物：`installer\output\FaceUnlockSetup-1.2.0.exe`
+
+> 打包只拷 `app / models / scripts / cp\FaceUnlockCP.dll / .venv` 到 `installer\stage`，
+> 源码、测试脚本、`.obj/.cpp`、`__pycache__` 都不会进安装包。
+
+## 常见问题
+
+**装完之后安装目录里一堆工程文件？**
+旧版打包脚本把 `src\*`、`cp\*`（含 .cpp/.obj/.exe）和源码直接塞进安装目录，而且 `cp\build.bat`
+是在安装目录里编译的，构建产物就落在了程序目录里。现在 `installer\build.ps1` 只暂存运行文件，
+安装脚本还会在升级时主动删掉旧的 `src\`、`.venv\` 与 `cp\` 下的源码/中间产物。
+
+**锁屏没有出现“人脸解锁”磁贴？**
+1. 确认已保存密码：`C:\Program Files\FaceUnlock\data\credential.json` 存在
+2. 确认代理在跑：`schtasks /query /tn FaceUnlockAgent`
+3. 看日志：`logs\cp.log`（凭据提供程序）、`logs\agent.log`（代理）
+
+**换了安装路径 / 手工拷贝目录后不工作？**
+路径都由程序自身位置推导，直接整目录搬走即可；只有注册表里的 `InstallPath` 需要重新跑
+`scripts\register.ps1 -Root <新目录>` 覆盖。
 
 ## 安全说明（务必阅读）
 
 - **没有活体检测**：一张照片可能通过识别。请勿用于高安全场景。
-- 账户密码以 **DPAPI 机器级** 加密保存在 `data/credential.json`，本机管理员/SYSTEM 可解密。
+- 账户密码以 **DPAPI 机器级** 加密保存在 `data\credential.json`，本机管理员/SYSTEM 可解密。
 - 识别完全本地进行，不上传任何数据。
-- 仅支持“已登录后的锁屏”；冷启动登录界面不显示（用户程序尚未启动）。
+- 仅支持“已登录后的锁屏”；冷启动登录界面不显示（代理尚未启动）。
 - 解锁失败不会影响密码/PIN/指纹登录；随时可通过“设置 → 应用”卸载。
 
 ## 许可
 
 本项目代码采用 MIT 许可。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-
-

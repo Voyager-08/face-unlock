@@ -13,12 +13,7 @@ from mediapipe.tasks import python as mp_python
 from mediapipe.tasks.python import vision
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = Path(__file__).resolve().parents[1]
-MODEL_PATH = ROOT / "models" / "face_landmarker.task"
-DATA_DIR = ROOT / "data"
-LOG_DIR = ROOT / "logs"
-TEMPLATE_PATH = DATA_DIR / "face_template.json"
-SETTINGS_PATH = DATA_DIR / "settings.json"
+from paths import DATA_DIR, LOG_DIR, MODEL_PATH, SETTINGS_PATH, TEMPLATE_PATH
 
 
 def load_settings() -> dict:

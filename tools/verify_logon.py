@@ -5,7 +5,9 @@ import sys
 from ctypes import wintypes
 from pathlib import Path
 
-CONFIG = Path(r"D:\Program Files (x86)\FaceUnlock\data\credential.json")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+
+from paths import CREDENTIAL_PATH as CONFIG
 
 
 class DATA_BLOB(ctypes.Structure):
