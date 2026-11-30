@@ -27,6 +27,7 @@ CREDENTIAL_PATH = DATA_DIR / "credential.json"
 STATE_PATH = LOG_DIR / "state.json"
 WORKER_PID_FILE = LOG_DIR / "worker.pid"
 
+AGENT_SCRIPT = APP_DIR / "agent.py"
 WORKER_SCRIPT = APP_DIR / "worker.py"
 STATUS_UI_SCRIPT = APP_DIR / "status_ui.py"
 ENROLL_SCRIPT = APP_DIR / "enroll.py"

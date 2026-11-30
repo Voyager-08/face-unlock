@@ -14,6 +14,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from paths import (
+    AGENT_SCRIPT,
     APP_DIR,
     CREDENTIAL_PATH,
     ENROLL_SCRIPT,
@@ -137,9 +138,10 @@ class Panel:
     def __init__(self, root: tk.Tk, agent_pid):
         self.root = root
         self.agent_pid = agent_pid
-        self.service_enabled = True
+        self.task_enabled = None
         self.bar_width = 400
         self._build()
+        threading.Thread(target=self._query_task_loop, daemon=True).start()
         self.refresh()
 
     def _card(self, title: str, parent) -> tk.Frame:
@@ -176,9 +178,12 @@ class Panel:
 
         buttons = tk.Frame(self.root, bg=BG)
         buttons.pack(side="bottom", fill="x", padx=20, pady=(6, 14))
-        self._button(buttons, "启动服务", self.start_agent).pack(side="left", expand=True, fill="x", padx=(0, 6))
-        self._button(buttons, "停止服务", self.stop_agent).pack(side="left", expand=True, fill="x", padx=6)
-        self._button(buttons, "释放内存", self.release).pack(side="left", expand=True, fill="x", padx=6)
+        self.btn_service = self._button(buttons, "启动服务", self.start_service)
+        self.btn_service.pack(side="left", expand=True, fill="x", padx=(0, 6))
+        self.btn_autostart = self._button(buttons, "开启自启", self.toggle_autostart)
+        self.btn_autostart.pack(side="left", expand=True, fill="x", padx=6)
+        self.btn_release = self._button(buttons, "释放内存", self.release)
+        self.btn_release.pack(side="left", expand=True, fill="x", padx=6)
         self._button(buttons, "关闭", self.root.destroy).pack(side="left", expand=True, fill="x", padx=(6, 0))
 
         body = tk.Frame(self.root, bg=BG)
@@ -233,9 +238,14 @@ class Panel:
         action_row.pack(fill="x", pady=(2, 4))
         self._button(action_row, "录入人脸", self.enroll).pack(
             side="left", expand=True, fill="x", padx=(0, 6))
-        self._button(action_row, "测试识别", self.test_recognition).pack(
-            side="left", expand=True, fill="x", padx=(6, 0))
-        self._button(actions, "测试锁屏", self.lock_test).pack(fill="x", pady=(0, 2))
+        self.btn_test = self._button(action_row, "测试识别", self.test_recognition)
+        self.btn_test.pack(side="left", expand=True, fill="x", padx=(6, 0))
+        self.btn_lock = self._button(actions, "测试锁屏", self.lock_test)
+        self.btn_lock.pack(fill="x", pady=(0, 2))
+        self.gate_hint = tk.Label(actions, text="", bg=CARD, fg=YELLOW,
+                                  font=("Segoe UI", 9), anchor="w",
+                                  justify="left", wraplength=300)
+        self.gate_hint.pack(fill="x", pady=(4, 0))
         self.note = tk.Label(actions, text="就绪", bg=CARD, fg=MUTED,
                              font=("Segoe UI", 9), anchor="w")
         self.note.pack(fill="x", pady=(4, 0))
@@ -490,35 +500,56 @@ class Panel:
             kernel32.TerminateProcess(h, 0)
             kernel32.CloseHandle(h)
 
+    def _query_task_loop(self):
+        while True:
+            code, out = self._schtasks("/query", "/tn", TASK_NAME, "/xml")
+            if code == 0:
+                self.task_enabled = "<enabled>false</enabled>" not in out.lower()
+            else:
+                self.task_enabled = None
+            time.sleep(5)
+
     def _update_autostart_label(self):
-        if self.service_enabled:
+        if self.task_enabled is None:
+            self.lbl_autostart.configure(text="未注册计划任务", fg=YELLOW, font=FONT_B)
+            self.btn_autostart.configure(text="自启未注册", state="disabled",
+                                         disabledforeground=MUTED)
+        elif self.task_enabled:
             self.lbl_autostart.configure(text="登录时自动启动", fg=GREEN, font=FONT_B)
+            self.btn_autostart.configure(text="关闭自启", state="normal")
         else:
             self.lbl_autostart.configure(text="已关闭自启", fg=RED, font=FONT_B)
+            self.btn_autostart.configure(text="开启自启", state="normal")
 
-    def start_agent(self):
-        self._change_task(enable=True)
-        code, msg = self._schtasks("/run", "/tn", TASK_NAME)
-        if code == 0:
-            self.service_enabled = True
-            self._update_autostart_label()
-            self.set_note("已启动后台服务，请稍候…", ACCENT)
-        else:
-            self.set_note(f"启动服务失败：{msg or ('返回码 ' + str(code))}", RED)
+    def start_service(self):
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.Popen([str(PYTHONW), str(AGENT_SCRIPT)],
+                             cwd=str(APP_DIR), creationflags=flags)
+            self.set_note("正在启动后台服务，请稍候…", ACCENT)
+        except Exception as exc:
+            self.set_note(f"启动失败：{exc}", RED)
         self.root.after(1500, self.refresh)
 
-    def stop_agent(self):
+    def stop_service(self):
         state = read_json(STATE_PATH)
         self._terminate_pid(state.get("agent_pid") or self.agent_pid)
         self._terminate_pid(state.get("worker_pid"))
-        ok, err = self._change_task(enable=False)
-        self.service_enabled = not ok
-        self._update_autostart_label()
-        if ok:
-            self.set_note("后台服务已停止，自启已关闭", GREEN)
-        else:
-            self.set_note(f"服务进程已停止，但关闭自启失败：{err}", YELLOW)
+        self.set_note("后台服务已停止（自启设置不受影响）", GREEN)
         self.root.after(1500, self.refresh)
+
+    def toggle_autostart(self):
+        if self.task_enabled is None:
+            self.set_note("计划任务未注册：请先以管理员身份运行 scripts\\register.ps1", YELLOW)
+            return
+        target = not self.task_enabled
+        ok, err = self._change_task(enable=target)
+        if ok:
+            self.task_enabled = target
+            self._update_autostart_label()
+            self.set_note("已开启登录自启" if target else "已关闭登录自启（不影响当前运行）", GREEN)
+        else:
+            self.set_note(f"设置自启失败：{err}", RED)
 
     def release(self):
         self.send_cmd({"cmd": "unload"}, 5000)
@@ -558,6 +589,16 @@ class Panel:
         else:
             self.dot.create_oval(1, 1, 11, 11, fill=ACCENT, outline="")
             self.status_text.configure(text="待机", fg=ACCENT)
+
+        self.btn_service.configure(
+            text="停止服务" if agent_ok else "启动服务",
+            command=self.stop_service if agent_ok else self.start_service)
+        for btn in (self.btn_test, self.btn_lock, self.btn_release):
+            btn.configure(state="normal" if agent_ok else "disabled",
+                          disabledforeground=MUTED)
+        self.gate_hint.configure(
+            text="" if agent_ok else "服务未启动：测试识别 / 测试锁屏 / 释放内存需先点「启动服务」")
+        self._update_autostart_label()
 
         self.lbl_agent_pid.configure(text=str(agent_pid) if agent_pid else "—")
         self.lbl_agent_mem.configure(text=f"{agent_mb:.1f} MB" if agent_mb else "—")

@@ -38,7 +38,7 @@ installer/   FaceUnlock.iss（安装脚本）与 build.ps1（打包）
 ```
 C:\Program Files\FaceUnlock\
   app\             Python 源码（运行时）
-  runtime\         Python 虚拟环境
+  runtime\         自包含 Python 运行时（完整解释器 + 站点包）
   models\          模型
   scripts\         注册/配置脚本
   cp\FaceUnlockCP.dll
@@ -56,7 +56,7 @@ C:\Program Files\FaceUnlock\
 
 ## 安装
 
-1. 运行 `FaceUnlockSetup-1.2.2.exe`（需要管理员权限）
+1. 运行 `FaceUnlockSetup-1.3.0.exe`（需要管理员权限）
 2. 安装结束时会提示配置：
    - 输入当前 Windows 账户密码（以 DPAPI 机器级加密保存，仅本机可解）
    - 跟随摄像头提示完成多姿态人脸录入
@@ -68,7 +68,10 @@ C:\Program Files\FaceUnlock\
 
 - 锁屏后无需操作，正对摄像头 1–2 秒即可自动解锁
 - 托盘右键：状态面板 / 释放内存 / 退出
-- 状态面板：查看内存、阈值、最近识别；启动/停止服务、录入人脸、测试识别、切换摄像头
+- 状态面板：查看内存、阈值、最近识别；录入人脸、测试识别、切换摄像头
+- 「启动服务 / 停止服务」是同一个切换按钮；「开启自启 / 关闭自启」是独立按钮，只影响登录时是否自动拉起，不影响当前运行
+- 测试识别、测试锁屏、释放内存需要服务在运行，服务未启动时按钮置灰并提示先启动服务
+- 锁屏瞬间后台会提前打开并持有摄像头，避免锁屏后摄像头打不开导致识别失败；解锁后自动释放
 - 重新录入后新模板立即生效（识别进程会自动重启）
 
 ## 卸载
@@ -101,10 +104,11 @@ C:\Program Files\FaceUnlock\
    ```powershell
    powershell -ExecutionPolicy Bypass -File installer\build.ps1
    ```
-4. 产物：`installer\output\FaceUnlockSetup-1.2.2.exe`
+4. 产物：`installer\output\FaceUnlockSetup-1.3.0.exe`
 
-> 打包只拷 `app / models / scripts / cp\FaceUnlockCP.dll / .venv` 到 `installer\stage`，
-> 源码、测试脚本、`.obj/.cpp`、`__pycache__` 都不会进安装包。
+> 打包只拷 `app / models / scripts / cp\FaceUnlockCP.dll` 和自包含运行时到 `installer\stage`：
+> 运行时 = `.venv\pyvenv.cfg` 里 `home` 指向的基础 Python（剔除其站点包）+ `.venv` 的站点包，
+> 不带 `pyvenv.cfg`，目标机器无需安装 Python。源码、测试脚本、`.obj/.cpp`、`__pycache__` 都不会进安装包。
 
 ## 常见问题
 
@@ -117,6 +121,11 @@ C:\Program Files\FaceUnlock\
 1. 确认已保存密码：`C:\Program Files\FaceUnlock\data\credential.json` 存在
 2. 确认代理在跑：`schtasks /query /tn FaceUnlockAgent`
 3. 看日志：`logs\cp.log`（凭据提供程序）、`logs\agent.log`（代理）
+
+**锁屏后摄像头打不开 / 识别一直失败？**
+Windows 锁屏后新打开摄像头常被系统拒绝。1.3.0 起代理监听锁屏事件，锁屏瞬间就提前打开并持有
+摄像头句柄，识别直接复用；解锁后释放。若仍失败，看 `logs\worker.log` 里 `prewarm` 是否成功，
+并确认没有其他程序独占摄像头。
 
 **换了安装路径 / 手工拷贝目录后不工作？**
 路径都由程序自身位置推导，直接整目录搬走即可；只有注册表里的 `InstallPath` 需要重新跑

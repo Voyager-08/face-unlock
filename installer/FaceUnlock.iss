@@ -1,5 +1,5 @@
 ﻿#define AppName "Face Unlock"
-#define AppVersion "1.2.2"
+#define AppVersion "1.3.0"
 #define AppPublisher "Voyager-08"
 #define AppURL "https://github.com/Voyager-08/face-unlock"
 #define Stage GetEnv("FACEUNLOCK_STAGE")
@@ -28,7 +28,7 @@ OutputBaseFilename=FaceUnlockSetup-{#AppVersion}
 SetupIconFile={#Work}\face.ico
 UninstallDisplayIcon={app}\face.ico
 UninstallDisplayName={#AppName}
-VersionInfoVersion=1.2.2.0
+VersionInfoVersion=1.3.0.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Installer
 Compression=lzma2/ultra64
@@ -53,6 +53,11 @@ Type: files; Name: "{app}\cp\*.pdb"
 Type: files; Name: "{app}\cp\*.ilk"
 Type: files; Name: "{app}\cp\*.exe"
 Type: files; Name: "{app}\cp\*.bat"
+; 1.2.1 及以前的 runtime 是 venv 拷贝，残留的 pyvenv.cfg / venv 启动器
+; 会让新的完整 Python 仍被当成虚拟环境，升级时必须清掉
+Type: files; Name: "{app}\runtime\pyvenv.cfg"
+Type: files; Name: "{app}\runtime\Scripts\python*.exe"
+Type: files; Name: "{app}\runtime\Scripts\python*.dll"
 
 [Files]
 Source: "{#Stage}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs

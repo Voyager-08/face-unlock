@@ -19,6 +19,10 @@ LOG_PATH = LOG_DIR / "worker.log"
 IDLE_SECONDS = 120.0
 PID_FILE = WORKER_PID_FILE
 _last_use = [time.time()]
+# 锁屏期间保持摄像头句柄：锁屏后新打开摄像头常被系统拒绝，
+# 所以在收到锁屏事件时提前打开并一直持有，识别时复用。
+_held_cap = None
+_hold = False
 
 
 def log(msg: str) -> None:
@@ -33,6 +37,8 @@ def log(msg: str) -> None:
 def janitor() -> None:
     while True:
         time.sleep(10)
+        if _hold:
+            continue
         if time.time() - _last_use[0] > IDLE_SECONDS:
             log("worker idle timeout, exiting")
             try:
@@ -40,6 +46,43 @@ def janitor() -> None:
             except OSError:
                 pass
             os._exit(0)
+
+
+def prewarm() -> dict:
+    """锁屏时调用：提前打开摄像头并持有句柄，避免锁屏后无法新开摄像头。"""
+    global _held_cap, _hold
+    from face_engine import open_camera
+
+    if _held_cap is not None and _held_cap.isOpened():
+        _hold = True
+        return {"ok": True, "held": True}
+    for attempt in range(6):
+        cap = open_camera()
+        if cap.isOpened():
+            ok, _frame = cap.read()
+            if ok:
+                _held_cap = cap
+                _hold = True
+                log(f"camera prewarmed and held (attempt {attempt + 1})")
+                return {"ok": True, "held": True}
+            cap.release()
+        time.sleep(0.4)
+    log("prewarm failed: camera unavailable")
+    return {"ok": False, "reason": "camera"}
+
+
+def release_hold() -> dict:
+    """解锁后调用：释放摄像头，恢复空闲自动退出。"""
+    global _held_cap, _hold
+    _hold = False
+    if _held_cap is not None:
+        try:
+            _held_cap.release()
+        except Exception:
+            pass
+        _held_cap = None
+    log("camera hold released")
+    return {"ok": True}
 
 
 def recognize(engine, tpl, threshold: float, args, request: dict) -> dict:
@@ -54,7 +97,18 @@ def recognize(engine, tpl, threshold: float, args, request: dict) -> dict:
         except (TypeError, ValueError):
             timeout = args.timeout
 
-    cap = open_camera()
+    cap = None
+    own_cap = False
+    if _held_cap is not None:
+        ok, _probe = _held_cap.read()
+        if ok and _probe is not None:
+            cap = _held_cap
+        else:
+            log("held camera stale, reopening")
+            release_hold()
+    if cap is None:
+        cap = open_camera()
+        own_cap = True
     if not cap.isOpened():
         return {"ok": False, "reason": "camera", "error": "camera_unavailable"}
 
@@ -117,7 +171,8 @@ def recognize(engine, tpl, threshold: float, args, request: dict) -> dict:
                         "best": round(best, 5), "brightness": round(avg_brightness(), 1),
                         "ms": int((time.time() - started) * 1000), "frames": tries}
     finally:
-        cap.release()
+        if own_cap:
+            cap.release()
 
     if tries == 0:
         reason = "too_dark" if avg_brightness() < 45 else "no_face"
@@ -196,6 +251,10 @@ def main() -> int:
                 except pywintypes.error:
                     pass
                 os._exit(0)
+            elif cmd == "prewarm":
+                response = prewarm()
+            elif cmd == "release_hold":
+                response = release_hold()
             elif cmd == "recognize":
                 response = recognize(engine, tpl, threshold, args, request)
                 log(f"recognize -> ok={response.get('ok')} reason={response.get('reason')} "

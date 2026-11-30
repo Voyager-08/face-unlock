@@ -252,6 +252,60 @@ def run_tray() -> bool:
     return True
 
 
+def _on_session_lock() -> None:
+    log("session locked: prewarming camera")
+    try:
+        if ensure_worker():
+            resp = forward({"cmd": "prewarm"}, 20000)
+            log(f"prewarm -> {resp}")
+        else:
+            log("prewarm skipped: worker not ready")
+    except Exception as exc:
+        log(f"prewarm failed: {exc}")
+
+
+def _on_session_unlock() -> None:
+    log("session unlocked: releasing camera hold")
+    try:
+        forward({"cmd": "release_hold"}, 5000)
+    except Exception:
+        pass
+
+
+def session_monitor() -> None:
+    """监听锁屏/解锁：锁屏时提前打开并持有摄像头，解锁后释放。"""
+    try:
+        import win32gui
+        import win32ts
+    except Exception as exc:
+        log(f"session monitor unavailable: {exc}")
+        return
+    WM_WTSSESSION_CHANGE = 0x02B1
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK = 0x7, 0x8
+
+    def wndproc(hwnd, msg, wparam, lparam):
+        if msg == WM_WTSSESSION_CHANGE:
+            if wparam == WTS_SESSION_LOCK:
+                threading.Thread(target=_on_session_lock, daemon=True).start()
+            elif wparam == WTS_SESSION_UNLOCK:
+                threading.Thread(target=_on_session_unlock, daemon=True).start()
+        return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+
+    try:
+        wc = win32gui.WNDCLASS()
+        wc.lpfnWndProc = wndproc
+        wc.lpszClassName = "FaceUnlockSessionMonitor"
+        wc.hInstance = win32gui.GetModuleHandle(None)
+        cls = win32gui.RegisterClass(wc)
+        hwnd = win32gui.CreateWindowEx(0, cls, "FaceUnlockSessionMonitor", 0,
+                                       0, 0, 0, 0, -3, 0, wc.hInstance, None)
+        win32ts.WTSRegisterSessionNotification(hwnd, win32ts.NOTIFY_FOR_THIS_SESSION)
+        log("session monitor registered")
+        win32gui.PumpMessages()
+    except Exception as exc:
+        log(f"session monitor failed: {exc}")
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Face unlock agent (light parent)")
     p.add_argument("--pipe", default=PIPE_NAME)
@@ -266,6 +320,7 @@ def main() -> int:
     log("agent boot")
     write_state()
     threading.Thread(target=serve, args=(args,), daemon=True).start()
+    threading.Thread(target=session_monitor, daemon=True).start()
     if not run_tray():
         log("tray unavailable, running headless")
         while True:
