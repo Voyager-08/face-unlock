@@ -1,5 +1,5 @@
 ﻿#define AppName "Face Unlock"
-#define AppVersion "1.3.0"
+#define AppVersion "1.3.1"
 #define AppPublisher "Voyager-08"
 #define AppURL "https://github.com/Voyager-08/face-unlock"
 #define Stage GetEnv("FACEUNLOCK_STAGE")
@@ -28,7 +28,7 @@ OutputBaseFilename=FaceUnlockSetup-{#AppVersion}
 SetupIconFile={#Work}\face.ico
 UninstallDisplayIcon={app}\face.ico
 UninstallDisplayName={#AppName}
-VersionInfoVersion=1.3.0.0
+VersionInfoVersion=1.3.1.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Installer
 Compression=lzma2/ultra64
@@ -79,11 +79,13 @@ Name: "{group}\卸载 Face Unlock"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Face Unlock"; Filename: "{app}\scripts\start_agent.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\face.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\register.ps1"" -Root ""{app}"""; StatusMsg: "正在注册人脸解锁提供程序…"; Flags: runhidden waituntilterminated
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\first_run.ps1"" -Root ""{app}"""; Description: "立即配置登录密码并录入人脸"; Flags: postinstall nowait skipifsilent
+; 64bit：安装器是 32 位进程，不加该标志 powershell.exe 会被重定向成 32 位，
+; 注册表写进 WOW6432Node，64 位 LogonUI 读不到，凭据提供程序不生效
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\register.ps1"" -Root ""{app}"""; StatusMsg: "正在注册人脸解锁提供程序…"; Flags: 64bit runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\first_run.ps1"" -Root ""{app}"""; Description: "立即配置登录密码并录入人脸"; Flags: 64bit postinstall nowait skipifsilent
 
 [UninstallRun]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\unregister.ps1"" -Root ""{app}"""; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterFaceUnlock"
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\unregister.ps1"" -Root ""{app}"""; Flags: 64bit runhidden waituntilterminated; RunOnceId: "UnregisterFaceUnlock"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\data"

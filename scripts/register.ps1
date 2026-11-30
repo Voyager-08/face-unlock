@@ -10,6 +10,16 @@ $ErrorActionPreference = 'Stop'
 if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 
+# 安装器是 32 位进程，它拉起的 PowerShell 会落在 32 位注册表视图；
+# LogonUI 是 64 位，只读 64 位视图，这里强制切到 64 位 PowerShell 再执行。
+if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+    $ps64 = Join-Path $env:SystemRoot 'Sysnative\WindowsPowerShell\v1.0\powershell.exe'
+    $relaunch = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Root', "`"$Root`"")
+    if ($SkipAgent) { $relaunch += '-SkipAgent' }
+    & $ps64 @relaunch
+    exit $LASTEXITCODE
+}
+
 $Dll        = Join-Path $Root 'cp\FaceUnlockCP.dll'
 $DataDir    = Join-Path $Root 'data'
 $LogDir     = Join-Path $Root 'logs'
@@ -70,6 +80,14 @@ Set-ItemProperty -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Name 'ConfigPath' -Value $
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Name 'LogPath' -Value $LogPath
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Name 'PipeName' -Value $PipeName
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Name 'Enabled' -Value 1 -Type DWord
+
+# 清理旧版经 32 位 PowerShell 误写到 WOW6432Node 的残留
+foreach ($p in @(
+    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$Guid",
+    "HKLM:\SOFTWARE\WOW6432Node\Classes\CLSID\$Guid",
+    'HKLM:\SOFTWARE\WOW6432Node\FaceUnlockCP')) {
+    Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 if (-not $SkipAgent) {
     if (-not (Test-Path -LiteralPath $PythonW)) { throw "找不到运行时：$PythonW" }
