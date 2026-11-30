@@ -32,7 +32,7 @@ def unprotect_machine(data: bytes) -> bytes:
 
 
 def main() -> int:
-    cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    cfg = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
     blob = base64.b64decode(cfg["password_dpapi"])
     plain = unprotect_machine(blob)
     password = plain.decode("utf-16-le")

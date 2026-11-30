@@ -56,7 +56,7 @@ C:\Program Files\FaceUnlock\
 
 ## 安装
 
-1. 运行 `FaceUnlockSetup-1.3.2.exe`（需要管理员权限）
+1. 运行 `FaceUnlockSetup-1.3.3.exe`（需要管理员权限）
 2. 安装结束时会提示配置：
    - 输入当前 Windows 账户密码（以 DPAPI 机器级加密保存，仅本机可解）
    - 跟随摄像头提示完成多姿态人脸录入
@@ -105,7 +105,7 @@ C:\Program Files\FaceUnlock\
    ```powershell
    powershell -ExecutionPolicy Bypass -File installer\build.ps1
    ```
-4. 产物：`installer\output\FaceUnlockSetup-1.3.2.exe`
+4. 产物：`installer\output\FaceUnlockSetup-1.3.3.exe`
 
 > 打包只拷 `app / models / scripts / cp\FaceUnlockCP.dll` 和自包含运行时到 `installer\stage`：
 > 运行时 = `.venv\pyvenv.cfg` 里 `home` 指向的基础 Python（剔除其站点包）+ `.venv` 的站点包，
@@ -128,6 +128,13 @@ C:\Program Files\FaceUnlock\
 64 位 LogonUI 读不到/加载失败。1.3.2 起注册改用 `reg.exe /reg:64` 显式写 64 位视图
 （与进程位数无关），写入前清理两个视图的旧注册，写入后回读校验。
 旧版本可直接重跑 `scripts\register.ps1 -Root <安装目录>` 修复。
+
+**人脸识别成功，但锁屏提示“凭据无效 / 用户名或密码不正确”？**
+说明凭据提供程序提交的 Windows 账户密码被 LSA 拒绝，不是人脸识别失败。常见原因：
+1. 安装时输入的是 **PIN / 本地旧密码**，而不是 Microsoft 账户密码。PIN 只能用于 Windows Hello，不能作为凭据提交；请打开状态面板「设置登录密码」，输入 `account.microsoft.com` 的登录密码，脚本会先用 `LogonUser` 校验，校验不过不会保存。
+2. 系统开启了“仅允许 Windows Hello 登录 Microsoft 账户”（`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device\DevicePasswordLessBuildVersion = 2`）。关闭它（设为 `0`，或到“设置 → 账户 → 登录选项”关闭），注销/重启后再设置密码。
+
+排查可运行 `tools\verify_logon.py`（用保存的凭据做一次 `LogonUser`）。旧版本保存的密码若本身正确，升级不会改变它；若是重新安装，`data\` 会被清空并重新询问密码。
 
 **锁屏后摄像头打不开 / 识别一直失败？**
 Windows 锁屏后新打开摄像头常被系统拒绝。1.3.0 起代理监听锁屏事件，锁屏瞬间就提前打开并持有

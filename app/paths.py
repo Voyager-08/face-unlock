@@ -19,6 +19,7 @@ ROOT = Path(os.environ.get("FACEUNLOCK_HOME") or APP_DIR.parent).resolve()
 DATA_DIR = ROOT / "data"
 LOG_DIR = ROOT / "logs"
 MODELS_DIR = ROOT / "models"
+SCRIPTS_DIR = ROOT / "scripts"
 
 MODEL_PATH = MODELS_DIR / "face_landmarker.task"
 TEMPLATE_PATH = DATA_DIR / "face_template.json"
@@ -32,6 +33,7 @@ WORKER_SCRIPT = APP_DIR / "worker.py"
 STATUS_UI_SCRIPT = APP_DIR / "status_ui.py"
 ENROLL_SCRIPT = APP_DIR / "enroll.py"
 VERIFY_SCRIPT = APP_DIR / "verify.py"
+SETUP_CREDENTIAL_SCRIPT = SCRIPTS_DIR / "setup_credential.ps1"
 
 
 def _python(exe_name: str) -> Path:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -22,6 +23,7 @@ from paths import (
     PYTHONW,
     ROOT,
     SETTINGS_PATH,
+    SETUP_CREDENTIAL_SCRIPT,
     STATE_PATH,
     TEMPLATE_PATH,
 )
@@ -99,7 +101,7 @@ def ws_mb(pid):
 
 def read_json(path: Path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except Exception:
         return {}
 
@@ -273,6 +275,7 @@ class Panel:
         self.lbl_task.configure(text="FaceUnlockAgent")
         self.lbl_path = self._row(info, "安装目录")
         self.lbl_path.configure(text=str(ROOT), font=("Consolas", 9))
+        self._button(info, "设置登录密码", self.set_password).pack(fill="x", pady=(8, 0))
 
         tips = self._card("使用提示", right)
         tk.Label(tips,
@@ -453,6 +456,24 @@ class Panel:
     def lock_test(self):
         self.set_note("正在锁定屏幕，请正对摄像头进行真实测试…", ACCENT)
         self.root.after(400, lambda: ctypes.windll.user32.LockWorkStation())
+
+    def set_password(self):
+        script = SETUP_CREDENTIAL_SCRIPT
+        if not script.exists():
+            self.set_note(f"找不到密码设置脚本：{script}", RED)
+            return
+        ps = (Path(os.environ.get("SystemRoot", r"C:\Windows"))
+              / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+        self.set_note("正在打开密码设置窗口，请输入 Microsoft 账户密码（不是 PIN）…", ACCENT)
+        try:
+            subprocess.Popen(
+                [str(ps), "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-File", str(script), "-Root", str(ROOT)],
+                cwd=str(ROOT),
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception as exc:
+            self.set_note(f"打开密码设置失败：{exc}", RED)
 
     def _schtasks(self, *args):
         try:

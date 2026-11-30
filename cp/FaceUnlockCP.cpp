@@ -67,6 +67,7 @@ static std::atomic<bool> g_autoStarted{false};
 static std::atomic<bool> g_resultReady{false};
 static std::atomic<bool> g_resultOk{false};
 static std::atomic<bool> g_serialized{false};
+static std::atomic<bool> g_loginFailed{false};
 static CREDENTIAL_PROVIDER_USAGE_SCENARIO g_usage = CPUS_LOGON;
 
 // ---------------------------------------------------------------- utilities
@@ -509,6 +510,11 @@ public:
     FaceCredential() = default;
 
     IFACEMETHODIMP SetSelected(BOOL* pbAutoLogon) override {
+        if (g_loginFailed) {
+            if (pbAutoLogon) *pbAutoLogon = FALSE;
+            Log(L"SetSelected blocked after failed logon");
+            return S_OK;
+        }
         if (pbAutoLogon) *pbAutoLogon = TRUE;
         Log(L"SetSelected pendingResult=%d", (g_resultReady && g_resultOk) ? 1 : 0);
         if (!(g_resultReady && g_resultOk)) {
@@ -606,10 +612,31 @@ public:
         return S_OK;
     }
 
-    IFACEMETHODIMP ReportResult(NTSTATUS, NTSTATUS, LPWSTR* ppwszOptionalStatusText,
+    IFACEMETHODIMP ReportResult(NTSTATUS ntsStatus, NTSTATUS ntsSubstatus,
+                                LPWSTR* ppwszOptionalStatusText,
                                 CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon) override {
+        Log(L"ReportResult status=0x%08lX substatus=0x%08lX",
+            (unsigned long)ntsStatus, (unsigned long)ntsSubstatus);
         if (ppwszOptionalStatusText) *ppwszOptionalStatusText = nullptr;
         if (pcpsiOptionalStatusIcon) *pcpsiOptionalStatusIcon = CPSI_NONE;
+        if (ntsStatus != 0) {
+            // 密码被 LSA 拒绝时不要继续自动重试：Microsoft 账户连续失败可能被锁定。
+            g_loginFailed = true;
+            g_serialized = true;
+            g_resultOk = false;
+            g_resultReady = false;
+            std::lock_guard<std::mutex> lk(m_mutex);
+            unsigned long st = (unsigned long)ntsStatus;
+            if (st == 0xC0000234UL) {
+                m_status = L"账户已被锁定，请用密码 / PIN 登录";
+            } else if (st == 0xC000006AUL || st == 0xC000006DUL) {
+                m_status = L"密码无效：请在状态面板中重新设置登录密码";
+            } else {
+                m_status = L"解锁失败，请用密码 / PIN 登录";
+            }
+            if (ppwszOptionalStatusText) SHStrDupW(m_status.c_str(), ppwszOptionalStatusText);
+            if (pcpsiOptionalStatusIcon) *pcpsiOptionalStatusIcon = CPSI_ERROR;
+        }
         return S_OK;
     }
 
@@ -633,6 +660,7 @@ private:
 
     void StartAttemptLocked() {
         if (m_running) return;
+        if (g_loginFailed) return;
         if (g_resultReady && g_resultOk) return;
         m_running = true;
         m_status = L"正在人脸识别…";
@@ -645,7 +673,7 @@ private:
     void Worker() {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         bool armed = false;
-        for (int attempt = 0; attempt < 30 && !g_serialized && !armed; ++attempt) {
+        for (int attempt = 0; attempt < 30 && !g_serialized && !armed && !g_loginFailed; ++attempt) {
             std::string resp;
             bool callOk = PipeCall("{\"cmd\":\"recognize\",\"timeout\":3}", 12000, resp);
             bool ok = callOk && ResponseOk(resp);
@@ -659,7 +687,7 @@ private:
                 armed = true;
                 break;
             }
-            for (int i = 0; i < 150 && !g_serialized; ++i) {
+            for (int i = 0; i < 150 && !g_serialized && !g_loginFailed; ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
@@ -688,6 +716,12 @@ public:
     IFACEMETHODIMP SetUsageScenario(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, DWORD) override {
         m_usage = cpus;
         g_usage = cpus;
+        // 新的一次登录/锁屏会话，允许重新尝试一次人脸解锁。
+        g_loginFailed = false;
+        g_serialized = false;
+        g_autoStarted = false;
+        g_resultReady = false;
+        g_resultOk = false;
         Log(L"SetUsageScenario %d", (int)cpus);
         return S_OK;
     }
@@ -755,6 +789,13 @@ public:
                                       BOOL* pbAutoLogonWithDefault) override {
         if (!pdwCount || !pdwDefault || !pbAutoLogonWithDefault) return E_INVALIDARG;
         if (!IsEnabled()) {
+            *pdwCount = 0;
+            *pdwDefault = CREDENTIAL_PROVIDER_NO_DEFAULT;
+            *pbAutoLogonWithDefault = FALSE;
+            return S_OK;
+        }
+        if (g_loginFailed) {
+            Log(L"GetCredentialCount blocked after failed logon");
             *pdwCount = 0;
             *pdwDefault = CREDENTIAL_PROVIDER_NO_DEFAULT;
             *pbAutoLogonWithDefault = FALSE;
