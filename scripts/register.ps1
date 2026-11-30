@@ -64,7 +64,8 @@ function Reg-Write([string]$Key, [string]$Name, [string]$Data, [string]$Type = '
 }
 function Reg-Delete([string]$Key) {
     foreach ($view in @('/reg:64', '/reg:32')) {
-        & reg.exe delete $Key /f $view 2>$null | Out-Null
+        # 经 cmd 吞 stderr：PS 5.1 在 EAP=Stop 下会把原生命令 stderr 重定向变成终止错误
+        & cmd.exe /c "reg delete `"$Key`" /f $view 2>nul" | Out-Null
     }
 }
 

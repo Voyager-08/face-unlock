@@ -30,13 +30,13 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" 
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 
 Write-Host '移除凭据提供程序注册…'
-# reg.exe 显式删两个视图，与进程位数无关
+# reg.exe 显式删两个视图，与进程位数无关；经 cmd 吞 stderr 防 PS 5.1 EAP=Stop 误报终止
 foreach ($view in @('/reg:64', '/reg:32')) {
     foreach ($key in @(
         "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$Guid",
         "HKLM\SOFTWARE\Classes\CLSID\$Guid",
         'HKLM\SOFTWARE\FaceUnlockCP')) {
-        & reg.exe delete $key /f $view 2>$null | Out-Null
+        & cmd.exe /c "reg delete `"$key`" /f $view 2>nul" | Out-Null
     }
 }
 
