@@ -11,13 +11,6 @@ if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
 $Guid     = '{3F4A8C21-9D6B-4E57-8A2C-1B5E9F7D3A64}'
 $TaskName = 'FaceUnlockAgent'
 
-# 与 register.ps1 同理：强制 64 位 PowerShell，保证删到 64 位视图
-if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
-    $ps64 = Join-Path $env:SystemRoot 'Sysnative\WindowsPowerShell\v1.0\powershell.exe'
-    & $ps64 @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Root', "`"$Root`"")
-    exit $LASTEXITCODE
-}
-
 function Test-Admin {
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -37,10 +30,14 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" 
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 
 Write-Host '移除凭据提供程序注册…'
-foreach ($view in @('HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node')) {
-    Remove-Item -Path "$view\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$Guid" -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path "$view\Classes\CLSID\$Guid" -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path "$view\FaceUnlockCP" -Recurse -Force -ErrorAction SilentlyContinue
+# reg.exe 显式删两个视图，与进程位数无关
+foreach ($view in @('/reg:64', '/reg:32')) {
+    foreach ($key in @(
+        "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$Guid",
+        "HKLM\SOFTWARE\Classes\CLSID\$Guid",
+        'HKLM\SOFTWARE\FaceUnlockCP')) {
+        & reg.exe delete $key /f $view 2>$null | Out-Null
+    }
 }
 
 Write-Host '已卸载，密码/PIN 登录不受影响。' -ForegroundColor Green

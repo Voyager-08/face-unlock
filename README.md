@@ -56,7 +56,7 @@ C:\Program Files\FaceUnlock\
 
 ## 安装
 
-1. 运行 `FaceUnlockSetup-1.3.1.exe`（需要管理员权限）
+1. 运行 `FaceUnlockSetup-1.3.2.exe`（需要管理员权限）
 2. 安装结束时会提示配置：
    - 输入当前 Windows 账户密码（以 DPAPI 机器级加密保存，仅本机可解）
    - 跟随摄像头提示完成多姿态人脸录入
@@ -104,7 +104,7 @@ C:\Program Files\FaceUnlock\
    ```powershell
    powershell -ExecutionPolicy Bypass -File installer\build.ps1
    ```
-4. 产物：`installer\output\FaceUnlockSetup-1.3.1.exe`
+4. 产物：`installer\output\FaceUnlockSetup-1.3.2.exe`
 
 > 打包只拷 `app / models / scripts / cp\FaceUnlockCP.dll` 和自包含运行时到 `installer\stage`：
 > 运行时 = `.venv\pyvenv.cfg` 里 `home` 指向的基础 Python（剔除其站点包）+ `.venv` 的站点包，
@@ -123,8 +123,9 @@ C:\Program Files\FaceUnlock\
 3. 看日志：`logs\cp.log`（凭据提供程序）、`logs\agent.log`（代理）
 
 **锁屏完全没有“人脸解锁”磁贴、logs 里没有 cp.log？**
-凭据提供程序注册进了 32 位注册表视图（WOW6432Node），64 位 LogonUI 读不到。1.3.1 起
-register/unregister 强制 64 位 PowerShell 执行并清理 32 位残留，安装器也加了 64bit 标志。
+凭据提供程序注册没进 64 位注册表视图，或 64 位视图里残留着指向已删除目录的旧注册，
+64 位 LogonUI 读不到/加载失败。1.3.2 起注册改用 `reg.exe /reg:64` 显式写 64 位视图
+（与进程位数无关），写入前清理两个视图的旧注册，写入后回读校验。
 旧版本可直接重跑 `scripts\register.ps1 -Root <安装目录>` 修复。
 
 **锁屏后摄像头打不开 / 识别一直失败？**

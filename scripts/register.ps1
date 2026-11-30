@@ -10,16 +10,6 @@ $ErrorActionPreference = 'Stop'
 if (-not $Root) { $Root = Split-Path -Parent $PSScriptRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 
-# 安装器是 32 位进程，它拉起的 PowerShell 会落在 32 位注册表视图；
-# LogonUI 是 64 位，只读 64 位视图，这里强制切到 64 位 PowerShell 再执行。
-if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
-    $ps64 = Join-Path $env:SystemRoot 'Sysnative\WindowsPowerShell\v1.0\powershell.exe'
-    $relaunch = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Root', "`"$Root`"")
-    if ($SkipAgent) { $relaunch += '-SkipAgent' }
-    & $ps64 @relaunch
-    exit $LASTEXITCODE
-}
-
 $Dll        = Join-Path $Root 'cp\FaceUnlockCP.dll'
 $DataDir    = Join-Path $Root 'data'
 $LogDir     = Join-Path $Root 'logs'
@@ -63,31 +53,44 @@ if (-not (Test-Path -LiteralPath $ConfigPath)) {
 }
 
 Write-Host '注册 COM 组件…'
-New-Item -Path "HKLM:\SOFTWARE\Classes\CLSID\$Guid" -Force | Out-Null
-Set-ItemProperty -Path "HKLM:\SOFTWARE\Classes\CLSID\$Guid" -Name '(default)' -Value 'Face Unlock Credential Provider'
-New-Item -Path "HKLM:\SOFTWARE\Classes\CLSID\$Guid\InprocServer32" -Force | Out-Null
-Set-ItemProperty -Path "HKLM:\SOFTWARE\Classes\CLSID\$Guid\InprocServer32" -Name '(default)' -Value $Dll
-Set-ItemProperty -Path "HKLM:\SOFTWARE\Classes\CLSID\$Guid\InprocServer32" -Name 'ThreadingModel' -Value 'Apartment'
+# reg.exe /reg:64 显式指定 64 位视图，与调用进程位数无关（LogonUI 是 64 位，只读 64 位视图）
+function Reg-Write([string]$Key, [string]$Name, [string]$Data, [string]$Type = 'REG_SZ') {
+    if ($Name -eq '(default)') {
+        & reg.exe add $Key /ve /d $Data /t $Type /f /reg:64 | Out-Null
+    } else {
+        & reg.exe add $Key /v $Name /d $Data /t $Type /f /reg:64 | Out-Null
+    }
+    if ($LASTEXITCODE -ne 0) { throw "注册表写入失败：$Key -> $Name" }
+}
+function Reg-Delete([string]$Key) {
+    foreach ($view in @('/reg:64', '/reg:32')) {
+        & reg.exe delete $Key /f $view 2>$null | Out-Null
+    }
+}
+
+# 先清掉两个视图的旧注册，包括指向已删除目录的残留（否则 LogonUI 加载旧路径必然失败）
+Write-Host '清理旧注册…'
+Reg-Delete "HKLM\SOFTWARE\Classes\CLSID\$Guid"
+Reg-Delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$Guid"
+Reg-Delete 'HKLM\SOFTWARE\FaceUnlockCP'
+
+Reg-Write "HKLM\SOFTWARE\Classes\CLSID\$Guid" '(default)' 'Face Unlock Credential Provider'
+Reg-Write "HKLM\SOFTWARE\Classes\CLSID\$Guid\InprocServer32" '(default)' $Dll
+Reg-Write "HKLM\SOFTWARE\Classes\CLSID\$Guid\InprocServer32" 'ThreadingModel' 'Apartment'
 
 Write-Host '注册凭据提供程序…'
-New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$Guid" -Force | Out-Null
-Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$Guid" -Name '(default)' -Value '人脸解锁'
+Reg-Write "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$Guid" '(default)' '人脸解锁'
 
 Write-Host '写入配置…'
-New-Item -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Force | Out-Null
-Set-ItemProperty -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Name 'InstallPath' -Value $Root
-Set-ItemProperty -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Name 'ConfigPath' -Value $ConfigPath
-Set-ItemProperty -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Name 'LogPath' -Value $LogPath
-Set-ItemProperty -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Name 'PipeName' -Value $PipeName
-Set-ItemProperty -Path 'HKLM:\SOFTWARE\FaceUnlockCP' -Name 'Enabled' -Value 1 -Type DWord
+Reg-Write 'HKLM\SOFTWARE\FaceUnlockCP' 'InstallPath' $Root
+Reg-Write 'HKLM\SOFTWARE\FaceUnlockCP' 'ConfigPath' $ConfigPath
+Reg-Write 'HKLM\SOFTWARE\FaceUnlockCP' 'LogPath' $LogPath
+Reg-Write 'HKLM\SOFTWARE\FaceUnlockCP' 'PipeName' $PipeName
+Reg-Write 'HKLM\SOFTWARE\FaceUnlockCP' 'Enabled' '1' 'REG_DWORD'
 
-# 清理旧版经 32 位 PowerShell 误写到 WOW6432Node 的残留
-foreach ($p in @(
-    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$Guid",
-    "HKLM:\SOFTWARE\WOW6432Node\Classes\CLSID\$Guid",
-    'HKLM:\SOFTWARE\WOW6432Node\FaceUnlockCP')) {
-    Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue
-}
+# 回读校验：64 位视图里的 DLL 路径必须等于本次安装路径
+$readback = (& reg.exe query "HKLM\SOFTWARE\Classes\CLSID\$Guid\InprocServer32" /ve /reg:64) -join ' '
+if ($readback -notmatch [regex]::Escape($Dll)) { throw "注册校验失败：64 位视图 DLL 路径不是 $Dll" }
 
 if (-not $SkipAgent) {
     if (-not (Test-Path -LiteralPath $PythonW)) { throw "找不到运行时：$PythonW" }
