@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 <#
-    注册人脸解锁凭据提供程序 + 识别代理开机自启。
-    -Root 默认取脚本所在目录的上一级（即安装目录），不需要写死盘符。
+    注册人脸解锁凭据提供程序 + 识别代理登录自启。
+    -Root 默认取脚本所在目录的上一级（即安装目录），不写死盘符。
 #>
 param([switch]$SkipAgent, [string]$Root)
 
@@ -17,7 +17,7 @@ $ConfigPath = Join-Path $DataDir 'credential.json'
 $LogPath    = Join-Path $LogDir 'cp.log'
 $AppDir     = Join-Path $Root 'app'
 $AgentPy    = Join-Path $AppDir 'agent.py'
-$PythonW    = Join-Path $Root 'runtime\Scripts\pythonw.exe'
+$PythonW    = Join-Path $Root 'runtime\pythonw.exe'
 $Guid       = '{3F4A8C21-9D6B-4E57-8A2C-1B5E9F7D3A64}'
 $PipeName   = '\\.\pipe\faceunlock'
 $TaskName   = 'FaceUnlockAgent'
@@ -44,7 +44,7 @@ if (-not (Test-Path -LiteralPath $Dll)) { throw "找不到凭据提供程序 DLL
 
 New-Item -ItemType Directory -Force $DataDir | Out-Null
 New-Item -ItemType Directory -Force $LogDir | Out-Null
-# 普通账户运行识别进程时要能写模板和日志
+# 识别进程以登录用户身份运行，data / logs 需要可写
 & icacls $DataDir /grant '*S-1-5-32-545:(OI)(CI)M' /T /C | Out-Null
 & icacls $LogDir  /grant '*S-1-5-32-545:(OI)(CI)M' /T /C | Out-Null
 

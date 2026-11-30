@@ -1,5 +1,5 @@
 ﻿#define AppName "Face Unlock"
-#define AppVersion "1.2.1"
+#define AppVersion "1.2.2"
 #define AppPublisher "Voyager-08"
 #define AppURL "https://github.com/Voyager-08/face-unlock"
 #define Stage GetEnv("FACEUNLOCK_STAGE")
@@ -28,7 +28,7 @@ OutputBaseFilename=FaceUnlockSetup-{#AppVersion}
 SetupIconFile={#Work}\face.ico
 UninstallDisplayIcon={app}\face.ico
 UninstallDisplayName={#AppName}
-VersionInfoVersion=1.2.1.0
+VersionInfoVersion=1.2.2.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Installer
 Compression=lzma2/ultra64
@@ -68,7 +68,7 @@ Name: "{app}\data"; Permissions: users-modify
 Name: "{app}\logs"; Permissions: users-modify
 
 [Icons]
-Name: "{group}\Face Unlock 状态面板"; Filename: "{app}\runtime\Scripts\pythonw.exe"; Parameters: """{app}\app\status_ui.py"""; WorkingDir: "{app}\app"; IconFilename: "{app}\face.ico"
+Name: "{group}\Face Unlock 状态面板"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\app\status_ui.py"""; WorkingDir: "{app}\app"; IconFilename: "{app}\face.ico"
 Name: "{group}\Face Unlock 启动"; Filename: "{app}\scripts\start_agent.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\face.ico"
 Name: "{group}\卸载 Face Unlock"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Face Unlock"; Filename: "{app}\scripts\start_agent.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\face.ico"; Tasks: desktopicon

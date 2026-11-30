@@ -12,7 +12,7 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 
 $LogDir     = Join-Path $Root 'logs'
 $AppDir     = Join-Path $Root 'app'
-$PythonW    = Join-Path $Root 'runtime\Scripts\pythonw.exe'
+$PythonW    = Join-Path $Root 'runtime\pythonw.exe'
 $EnrollPy   = Join-Path $AppDir 'enroll.py'
 $StatusPy   = Join-Path $AppDir 'status_ui.py'
 $ConfigPath = Join-Path $Root 'data\credential.json'

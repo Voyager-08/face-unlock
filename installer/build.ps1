@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 <#
     打包：把「运行所需的文件」拷到 stage，再用 Inno Setup 生成安装包。
-    只发布 app/ models/ scripts/ cp\FaceUnlockCP.dll + 虚拟环境（runtime），
+    只发布 app/ models/ scripts/ cp\FaceUnlockCP.dll + 虚拟环境（runtime）；
     源码、测试脚本、.obj/.cpp、__pycache__ 一律不进安装包。
 
     用法：
@@ -46,7 +46,7 @@ Write-Host "虚拟环境 : $Venv"
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage, $out | Out-Null
 
-# ---- 1. 只发布运行时代码 -------------------------------------------------
+# ---- 1. 只暂存运行时代码 ------------------------------------------------
 foreach ($d in 'app', 'models', 'scripts') {
     Copy-Item -LiteralPath (Join-Path $Source $d) -Destination (Join-Path $stage $d) -Recurse -Force
 }
@@ -56,7 +56,7 @@ Get-ChildItem -LiteralPath $stage -Recurse -File -Filter '*.pyc' |
     Remove-Item -Force -ErrorAction SilentlyContinue
 Write-Host '已暂存 app / models / scripts'
 
-# ---- 2. 凭据提供程序 DLL -------------------------------------------------
+# ---- 2. 凭据提供程序 DLL ------------------------------------------------
 $dll = Join-Path $Source 'cp\FaceUnlockCP.dll'
 if (-not (Test-Path -LiteralPath $dll)) {
     Write-Host '未找到 FaceUnlockCP.dll，开始编译…'
@@ -67,17 +67,40 @@ New-Item -ItemType Directory -Force (Join-Path $stage 'cp') | Out-Null
 Copy-Item -LiteralPath $dll -Destination (Join-Path $stage 'cp\FaceUnlockCP.dll') -Force
 Write-Host '已暂存 cp\FaceUnlockCP.dll'
 
-# ---- 3. Python 运行时（虚拟环境 → runtime） ------------------------------
-Write-Host '拷贝虚拟环境（文件较多，稍等）…'
-$rc = Start-Process -FilePath 'robocopy.exe' -Wait -PassThru -NoNewWindow -ArgumentList @(
-    "`"$Venv`"", "`"$stage\runtime`"", '/E',
-    '/XD', '__pycache__', 'Include', 'share',
-    '/XF', '*.pyc', '*.pdb', '*.lib', '*.exp',
-    '/NFL', '/NDL', '/NJH', '/NJS', '/NP') 
-if ($rc.ExitCode -ge 8) { throw "robocopy 失败，退出码 $($rc.ExitCode)" }
-Write-Host '已暂存 runtime'
+# ---- 3. Python 运行时（自包含：基础解释器 + 站点包 → runtime） ----------
+Write-Host '构建自包含运行时（基础 Python + 站点包，稍等）…'
 
-# ---- 4. 图标 -------------------------------------------------------------
+# 从 .venv\pyvenv.cfg 读取基础解释器目录，避免写死构建机盘符
+$pyvenvCfg = Join-Path $Venv 'pyvenv.cfg'
+$basePython = ''
+if (Test-Path -LiteralPath $pyvenvCfg) {
+    $homeLine = Get-Content -LiteralPath $pyvenvCfg | Where-Object { $_ -match '^home\s*=' } | Select-Object -First 1
+    if ($homeLine) { $basePython = ($homeLine -split '=', 2)[1].Trim() }
+}
+if (-not $basePython -or -not (Test-Path -LiteralPath (Join-Path $basePython 'python.exe'))) {
+    throw "无法从 $pyvenvCfg 确定基础 Python（home=$basePython）"
+}
+Write-Host "基础解释器: $basePython"
+
+# 复制完整基础 Python（不含它自己的 site-packages，避免混入无关包）
+$rc = Start-Process -FilePath 'robocopy.exe' -Wait -PassThru -NoNewWindow -ArgumentList @(
+    "`"$basePython`"", "`"$stage\runtime`"", '/E',
+    '/XD', '__pycache__', 'Include', 'share', 'Doc', 'Lib\site-packages',
+    '/XF', '*.pyc', '*.pdb',
+    '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
+if ($rc.ExitCode -ge 8) { throw "复制基础 Python 失败，退出码 $($rc.ExitCode)" }
+
+# 再把 .venv 的站点包覆盖进 runtime\Lib\site-packages
+$sitePkgs = Join-Path $Venv 'Lib\site-packages'
+$rc = Start-Process -FilePath 'robocopy.exe' -Wait -PassThru -NoNewWindow -ArgumentList @(
+    "`"$sitePkgs`"", "`"$stage\runtime\Lib\site-packages`"", '/E',
+    '/XD', '__pycache__',
+    '/XF', '*.pyc', '*.pdb', '*.lib', '*.exp',
+    '/NFL', '/NDL', '/NJH', '/NJS', '/NP')
+if ($rc.ExitCode -ge 8) { throw "复制站点包失败，退出码 $($rc.ExitCode)" }
+Write-Host '已暂存 runtime（自包含，可在任意目录运行）'
+
+# ---- 4. 图标 ------------------------------------------------------------
 $py = Join-Path $Venv 'Scripts\python.exe'
 $iconScript = Join-Path $Work 'make_icon.py'
 $icoPath = Join-Path $Work 'face.ico'
@@ -112,7 +135,7 @@ Write-Host '已暂存 face.ico'
 $size = (Get-ChildItem -LiteralPath $stage -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("暂存体积 : {0:N1} MB" -f ($size / 1MB))
 
-# ---- 5. 编译安装包 -------------------------------------------------------
+# ---- 5. 编译安装包 ------------------------------------------------------
 $env:FACEUNLOCK_STAGE = $stage
 $env:FACEUNLOCK_WORK = $Work
 Write-Host '编译安装包…'

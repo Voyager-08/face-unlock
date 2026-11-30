@@ -56,13 +56,13 @@ C:\Program Files\FaceUnlock\
 
 ## 安装
 
-1. 运行 `FaceUnlockSetup-1.2.1.exe`（需要管理员权限）
+1. 运行 `FaceUnlockSetup-1.2.2.exe`（需要管理员权限）
 2. 安装结束时会提示配置：
    - 输入当前 Windows 账户密码（以 DPAPI 机器级加密保存，仅本机可解）
    - 跟随摄像头提示完成多姿态人脸录入
 3. 按 `Win+L` 锁屏，正对摄像头即可自动解锁
 
-> 安装包内的虚拟环境来自构建机的 Python（默认 `D:\Parser File\Python`）。换机器构建时按“从源码构建”重建 `.venv` 即可。
+> 安装包内置自包含的 Python 运行时（基础解释器 + 站点包），不依赖目标机器安装 Python，也不写死构建机路径。
 
 ## 使用
 
@@ -101,7 +101,7 @@ C:\Program Files\FaceUnlock\
    ```powershell
    powershell -ExecutionPolicy Bypass -File installer\build.ps1
    ```
-4. 产物：`installer\output\FaceUnlockSetup-1.2.1.exe`
+4. 产物：`installer\output\FaceUnlockSetup-1.2.2.exe`
 
 > 打包只拷 `app / models / scripts / cp\FaceUnlockCP.dll / .venv` 到 `installer\stage`，
 > 源码、测试脚本、`.obj/.cpp`、`__pycache__` 都不会进安装包。
