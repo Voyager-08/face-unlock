@@ -597,7 +597,7 @@ class Panel:
             btn.configure(state="normal" if agent_ok else "disabled",
                           disabledforeground=MUTED)
         self.gate_hint.configure(
-            text="" if agent_ok else "服务未启动：测试识别 / 测试锁屏 / 释放内存需先点「启动服务」")
+            text="" if agent_ok else "服务未启动：锁屏自动解锁、测试识别 / 测试锁屏 / 释放内存都需先点「启动服务」")
         self._update_autostart_label()
 
         self.lbl_agent_pid.configure(text=str(agent_pid) if agent_pid else "—")
