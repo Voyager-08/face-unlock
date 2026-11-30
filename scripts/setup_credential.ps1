@@ -42,18 +42,76 @@ if (-not (Test-Admin)) {
 
 New-Item -ItemType Directory -Force $DataDir | Out-Null
 
-if (-not $UserName -or -not $Domain) {
-    $msa = Get-ChildItem 'HKCU:\Software\Microsoft\IdentityCRL\UserExtendedProperties' -ErrorAction SilentlyContinue |
-        Where-Object { $_.PSChildName -like '*@*' } | Select-Object -First 1
-    if ($msa) {
-        $Domain = 'MicrosoftAccount'
-        $UserName = $msa.PSChildName
-    } else {
-        $Domain = $env:USERDOMAIN
-        $UserName = $env:USERNAME
-    }
+# ---------------------------------------------------------------- 账户识别
+# 不能只看 IdentityCRL：本地账户也可能登录过 Microsoft 商店/应用而留下邮箱。
+# 以 Get-LocalUser 的 PrincipalSource 为准，并把其他类型作为下拉备选。
+$localName = $env:USERNAME
+$computerName = $env:COMPUTERNAME
+$defaultDomain = if ($env:USERDOMAIN) { $env:USERDOMAIN } else { $computerName }
+
+$msaEmail = $null
+try {
+    $msa = Get-ChildItem 'HKCU:\Software\Microsoft\IdentityCRL\UserExtendedProperties' `
+        -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -like '*@*' } |
+        Select-Object -First 1
+    if ($msa) { $msaEmail = $msa.PSChildName }
+} catch { }
+
+$principalSource = ''
+try {
+    $localUser = Get-LocalUser -Name $localName -ErrorAction Stop
+    $principalSource = [string]$localUser.PrincipalSource
+    Write-Log "local user source=$principalSource name=$localName"
+} catch {
+    Write-Log "Get-LocalUser failed: $($_.Exception.Message)"
 }
-$isMsa = $Domain -eq 'MicrosoftAccount'
+
+$aadUpn = ''
+try {
+    $whoami = Join-Path $env:SystemRoot 'System32\whoami.exe'
+    $upn = (& cmd.exe /c "`"$whoami`" /upn 2>nul") -join ''
+    if ($upn -match '@') { $aadUpn = $upn.Trim() }
+} catch { }
+
+$candidates = New-Object System.Collections.ArrayList
+function Add-Candidate([string]$Dom, [string]$Usr, [string]$Label) {
+    if ([string]::IsNullOrWhiteSpace($Dom) -or [string]::IsNullOrWhiteSpace($Usr)) { return }
+    $key = ($Dom + '\' + $Usr).ToLowerInvariant()
+    foreach ($c in $script:candidates) {
+        if ($c.Key -eq $key) { return }
+    }
+    [void]$script:candidates.Add([pscustomobject]@{
+        Domain = $Dom; User = $Usr; Label = $Label; Key = $key
+    })
+}
+
+if ($UserName -and $Domain) {
+    Add-Candidate $Domain $UserName '指定账户'
+} else {
+    switch ($principalSource) {
+        'MicrosoftAccount' {
+            if ($msaEmail) { Add-Candidate 'MicrosoftAccount' $msaEmail 'Microsoft 账户' }
+        }
+        'AzureAD' {
+            if ($aadUpn) { Add-Candidate 'AzureAD' $aadUpn 'Azure AD 账户' }
+        }
+        default {
+            Add-Candidate $defaultDomain $localName '本机/域账户'
+        }
+    }
+    if ($principalSource -ne 'MicrosoftAccount' -and $msaEmail) {
+        Add-Candidate 'MicrosoftAccount' $msaEmail 'Microsoft 账户'
+    }
+    if ($principalSource -ne 'AzureAD' -and $aadUpn) {
+        Add-Candidate 'AzureAD' $aadUpn 'Azure AD 账户'
+    }
+    Add-Candidate $defaultDomain $localName '本机/域账户'
+}
+if ($candidates.Count -eq 0) {
+    Add-Candidate $defaultDomain $localName '本机/域账户'
+}
+$primary = $candidates[0]
+Write-Log ("account candidates: " + (($candidates | ForEach-Object { "$($_.Domain)\$($_.User)" }) -join ', '))
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -137,7 +195,8 @@ function Test-Credential([string]$User, [string]$Dom, [string]$Pass) {
     return [pscustomobject]@{ Ok = [bool]$ok; Error = [int]$err }
 }
 
-if ($isMsa -and (Test-PasswordLessOnly)) {
+$primaryIsMsa = $primary.Domain -eq 'MicrosoftAccount'
+if ($primaryIsMsa -and (Test-PasswordLessOnly)) {
     Write-Log 'passwordless-only is enabled'
     $msg = @"
 检测到系统启用了「仅允许 Windows Hello 登录 Microsoft 账户」。
@@ -165,10 +224,12 @@ if ($isMsa -and (Test-PasswordLessOnly)) {
 
 $plain = $null
 $validated = $false
+$unverified = $false
+$lastAccount = "$($primary.Domain)\$($primary.User)"
 while (-not $validated) {
     $form = New-Object System.Windows.Forms.Form
     $form.Text = '人脸解锁 - 保存登录密码'
-    $form.Size = New-Object System.Drawing.Size(480, 250)
+    $form.Size = New-Object System.Drawing.Size(540, 400)
     $form.StartPosition = 'CenterScreen'
     $form.TopMost = $true
     $form.FormBorderStyle = 'FixedDialog'
@@ -176,41 +237,58 @@ while (-not $validated) {
     $form.MinimizeBox = $false
 
     $label = New-Object System.Windows.Forms.Label
-    $label.Text = "将保存此账户的登录密码，用于人脸识别后自动解锁：`r`n$Domain\$UserName"
-    $label.SetBounds(18, 15, 440, 40)
+    $label.Text = '将保存此账户的登录密码，用于人脸识别后自动解锁：'
+    $label.SetBounds(18, 15, 500, 20)
     $form.Controls.Add($label)
+
+    $combo = New-Object System.Windows.Forms.ComboBox
+    $combo.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDown
+    $combo.SetBounds(18, 40, 500, 26)
+    foreach ($c in $candidates) {
+        [void]$combo.Items.Add("$($c.Domain)\$($c.User)")
+    }
+    $combo.Text = $lastAccount
+    $form.Controls.Add($combo)
+
+    $fmt = New-Object System.Windows.Forms.Label
+    $fmt.Text = '格式：域\用户名（如 VOYAGER\24973）；Microsoft 账户：MicrosoftAccount\邮箱'
+    $fmt.ForeColor = [System.Drawing.Color]::DimGray
+    $fmt.SetBounds(18, 70, 500, 20)
+    $form.Controls.Add($fmt)
+
+    $hint = New-Object System.Windows.Forms.Label
+    $hint.Text = '请输入所选账户的登录密码（不是 PIN）。保存前会校验，密码仅以 DPAPI 加密形式保存在本机。'
+    $hint.ForeColor = [System.Drawing.Color]::DimGray
+    $hint.SetBounds(18, 96, 500, 36)
+    $form.Controls.Add($hint)
 
     $tb = New-Object System.Windows.Forms.TextBox
     $tb.UseSystemPasswordChar = $true
-    $tb.SetBounds(18, 65, 430, 26)
+    $tb.SetBounds(18, 138, 500, 26)
     $form.Controls.Add($tb)
 
-    $hint = New-Object System.Windows.Forms.Label
-    if ($isMsa) {
-        $hint.Text = '请输入 Microsoft 账户密码（不是 PIN，也不是本地旧密码）。保存前会校验。'
-    } else {
-        $hint.Text = '请输入当前 Windows 账户密码。保存前会校验，密码仅以 DPAPI 加密形式保存在本机。'
-    }
-    $hint.ForeColor = [System.Drawing.Color]::DimGray
-    $hint.SetBounds(18, 98, 440, 36)
-    $form.Controls.Add($hint)
-
     $link = New-Object System.Windows.Forms.LinkLabel
-    $link.Text = '忘记密码？到 account.microsoft.com 重置'
-    $link.SetBounds(18, 136, 440, 20)
+    $link.Text = 'Microsoft 账户忘记密码？到 account.microsoft.com 重置'
+    $link.SetBounds(18, 172, 500, 20)
     $link.add_Click({ Start-Process 'https://account.microsoft.com/security' })
     $form.Controls.Add($link)
+
+    $note = New-Object System.Windows.Forms.Label
+    $note.Text = '本机账户用开机/锁屏密码；Microsoft 账户用网页登录密码。账户类型识别错时，直接修改上面的账户。'
+    $note.ForeColor = [System.Drawing.Color]::DimGray
+    $note.SetBounds(18, 198, 500, 36)
+    $form.Controls.Add($note)
 
     $ok = New-Object System.Windows.Forms.Button
     $ok.Text = '校验并保存'
     $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
-    $ok.SetBounds(270, 170, 90, 30)
+    $ok.SetBounds(330, 320, 90, 30)
     $form.Controls.Add($ok)
 
     $cancel = New-Object System.Windows.Forms.Button
     $cancel.Text = '取消'
     $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-    $cancel.SetBounds(368, 170, 80, 30)
+    $cancel.SetBounds(428, 320, 80, 30)
     $form.Controls.Add($cancel)
 
     $form.AcceptButton = $ok
@@ -223,17 +301,38 @@ while (-not $validated) {
         exit 1
     }
 
+    $acctText = ($combo.Text).Trim()
     $plain = $tb.Text
     $form.Dispose()
+
     if ([string]::IsNullOrEmpty($plain)) {
         Show-Info '密码不能为空。'
         continue
     }
+    if ([string]::IsNullOrWhiteSpace($acctText)) {
+        Show-Info '账户不能为空。'
+        continue
+    }
 
-    Write-Log 'validating credential'
-    $check = Test-Credential $UserName $Domain $plain
+    if ($acctText -match '^(.+?)\\(.+)$') {
+        $chosenDomain = $matches[1].Trim()
+        $chosenUser = $matches[2].Trim()
+    } elseif ($acctText -match '^[^@\s]+@[^@\s]+$') {
+        $chosenDomain = 'MicrosoftAccount'
+        $chosenUser = $acctText
+    } else {
+        $chosenDomain = $defaultDomain
+        $chosenUser = $acctText
+    }
+    if ($chosenDomain -eq '.') { $chosenDomain = $defaultDomain }
+    $lastAccount = "$chosenDomain\$chosenUser"
+
+    Write-Log ("validating $chosenDomain\$chosenUser")
+    $check = Test-Credential $chosenUser $chosenDomain $plain
     if ($check.Ok) {
         $validated = $true
+        $UserName = $chosenUser
+        $Domain = $chosenDomain
         Write-Log 'credential validated'
         break
     }
@@ -247,10 +346,34 @@ while (-not $validated) {
         1328 { $reason = '账户策略限制了登录。' }
         default { $reason = "登录失败，错误码 $($check.Error)。" }
     }
-    $extra = ''
-    if ($isMsa) {
-        $extra = "`r`n`r`n请输入 Microsoft 账户密码（不是 PIN，也不是本地旧密码）。`r`n如果刚刚关闭了「仅允许 Windows Hello 登录」，请先注销或重启再试。"
+    $extra = "`r`n`r`n当前账户：$chosenDomain\$chosenUser`r`n如果账户类型不对，请直接修改上面的账户再试。"
+    if ($chosenDomain -eq 'MicrosoftAccount') {
+        $extra += "`r`nMicrosoft 账户请输入网页登录密码，不是 PIN。`r`n如果刚刚关闭了「仅允许 Windows Hello 登录」，请先注销或重启。"
+    } else {
+        $extra += "`r`n本机账户请输入开机/锁屏时实际使用的密码，不是 PIN。"
     }
+
+    if ($check.Error -eq 1326) {
+        $text = $reason + $extra + "`r`n`r`n是 = 仍然保存并锁屏测试（只尝试一次）`r`n否 = 重新输入`r`n取消 = 退出"
+        $choice = [System.Windows.Forms.MessageBox]::Show($text, '密码验证失败',
+            [System.Windows.Forms.MessageBoxButtons]::YesNoCancel,
+            [System.Windows.Forms.MessageBoxIcon]::Warning,
+            [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+        if ($choice -eq [System.Windows.Forms.DialogResult]::Yes) {
+            $validated = $true
+            $unverified = $true
+            $UserName = $chosenUser
+            $Domain = $chosenDomain
+            Write-Log 'credential saved WITHOUT validation by user request'
+            break
+        }
+        if ($choice -eq [System.Windows.Forms.DialogResult]::Cancel) {
+            Write-Log 'cancelled after validation failure'
+            exit 1
+        }
+        continue
+    }
+
     Show-Info ($reason + $extra) '密码验证失败'
 }
 
@@ -272,7 +395,12 @@ $json = $obj | ConvertTo-Json
 
 & icacls $ConfigPath /inheritance:r /grant:r "NT AUTHORITY\SYSTEM:(F)" "BUILTIN\Administrators:(F)" "$env:USERDOMAIN\$env:USERNAME:(R)" | Out-Null
 
-Write-Log "saved verified credential root=$Root user=$Domain\$UserName sid=$sid bytes=$($blob.Length)"
-Write-Host "已保存（已校验）：$ConfigPath"
+$state = if ($unverified) { 'unverified' } else { 'verified' }
+Write-Log "saved $state credential root=$Root user=$Domain\$UserName sid=$sid bytes=$($blob.Length)"
+Write-Host "已保存（$state）：$ConfigPath"
 Write-Host "账户：$Domain\$UserName"
-Show-Info "密码校验通过并已保存。`r`n`r`n现在可以锁屏（Win+L）测试人脸自动解锁。" '人脸解锁'
+if ($unverified) {
+    Show-Info "已保存（未通过校验）。`r`n`r`n账户：$Domain\$UserName`r`n`r`n现在锁屏测试一次；如果提示凭据无效，请把 logs\cp.log 最后几行发回来。" '人脸解锁'
+} else {
+    Show-Info "密码校验通过并已保存。`r`n`r`n账户：$Domain\$UserName`r`n`r`n现在可以锁屏（Win+L）测试人脸自动解锁。" '人脸解锁'
+}
