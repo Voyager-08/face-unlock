@@ -56,7 +56,7 @@ C:\Program Files\FaceUnlock\
 
 ## 安装
 
-1. 运行 `FaceUnlockSetup-1.2.0.exe`（需要管理员权限）
+1. 运行 `FaceUnlockSetup-1.2.1.exe`（需要管理员权限）
 2. 安装结束时会提示配置：
    - 输入当前 Windows 账户密码（以 DPAPI 机器级加密保存，仅本机可解）
    - 跟随摄像头提示完成多姿态人脸录入
@@ -68,7 +68,7 @@ C:\Program Files\FaceUnlock\
 
 - 锁屏后无需操作，正对摄像头 1–2 秒即可自动解锁
 - 托盘右键：状态面板 / 释放内存 / 退出
-- 状态面板：查看内存、阈值、最近识别；录入人脸、测试识别、切换摄像头
+- 状态面板：查看内存、阈值、最近识别；启动/停止服务、录入人脸、测试识别、切换摄像头
 - 重新录入后新模板立即生效（识别进程会自动重启）
 
 ## 卸载
@@ -101,7 +101,7 @@ C:\Program Files\FaceUnlock\
    ```powershell
    powershell -ExecutionPolicy Bypass -File installer\build.ps1
    ```
-4. 产物：`installer\output\FaceUnlockSetup-1.2.0.exe`
+4. 产物：`installer\output\FaceUnlockSetup-1.2.1.exe`
 
 > 打包只拷 `app / models / scripts / cp\FaceUnlockCP.dll / .venv` 到 `installer\stage`，
 > 源码、测试脚本、`.obj/.cpp`、`__pycache__` 都不会进安装包。

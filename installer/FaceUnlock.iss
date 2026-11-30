@@ -1,5 +1,5 @@
 ﻿#define AppName "Face Unlock"
-#define AppVersion "1.2.0"
+#define AppVersion "1.2.1"
 #define AppPublisher "Voyager-08"
 #define AppURL "https://github.com/Voyager-08/face-unlock"
 #define Stage GetEnv("FACEUNLOCK_STAGE")
@@ -28,7 +28,7 @@ OutputBaseFilename=FaceUnlockSetup-{#AppVersion}
 SetupIconFile={#Work}\face.ico
 UninstallDisplayIcon={app}\face.ico
 UninstallDisplayName={#AppName}
-VersionInfoVersion=1.2.0.0
+VersionInfoVersion=1.2.1.0
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Installer
 Compression=lzma2/ultra64

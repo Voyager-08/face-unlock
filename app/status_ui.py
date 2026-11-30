@@ -48,6 +48,11 @@ psapi = ctypes.WinDLL("psapi", use_last_error=True)
 kernel32.OpenProcess.restype = ctypes.c_void_p
 kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
 kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+kernel32.TerminateProcess.restype = ctypes.c_int
+kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+
+PROCESS_TERMINATE = 0x0001
+TASK_NAME = "FaceUnlockAgent"
 
 
 class PMC(ctypes.Structure):
@@ -132,6 +137,7 @@ class Panel:
     def __init__(self, root: tk.Tk, agent_pid):
         self.root = root
         self.agent_pid = agent_pid
+        self.service_enabled = True
         self.bar_width = 400
         self._build()
         self.refresh()
@@ -171,6 +177,7 @@ class Panel:
         buttons = tk.Frame(self.root, bg=BG)
         buttons.pack(side="bottom", fill="x", padx=20, pady=(6, 14))
         self._button(buttons, "启动服务", self.start_agent).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        self._button(buttons, "停止服务", self.stop_agent).pack(side="left", expand=True, fill="x", padx=6)
         self._button(buttons, "释放内存", self.release).pack(side="left", expand=True, fill="x", padx=6)
         self._button(buttons, "关闭", self.root.destroy).pack(side="left", expand=True, fill="x", padx=(6, 0))
 
@@ -251,7 +258,7 @@ class Panel:
         info = self._card("账户与自启", right)
         self.lbl_account = self._row(info, "账户")
         self.lbl_autostart = self._row(info, "自启")
-        self.lbl_autostart.configure(text="登录时自动启动", fg=GREEN, font=FONT_B)
+        self._update_autostart_label()
         self.lbl_task = self._row(info, "计划任务")
         self.lbl_task.configure(text="FaceUnlockAgent")
         self.lbl_path = self._row(info, "安装目录")
@@ -436,15 +443,81 @@ class Panel:
         self.set_note("正在锁定屏幕，请正对摄像头进行真实测试…", ACCENT)
         self.root.after(400, lambda: ctypes.windll.user32.LockWorkStation())
 
-    def start_agent(self):
+    def _schtasks(self, *args):
         try:
-            subprocess.run(["schtasks.exe", "/run", "/tn", "FaceUnlockAgent"],
-                           capture_output=True,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                           timeout=10)
-            self.set_note("已请求启动后台服务，请稍候…", ACCENT)
+            r = subprocess.run(
+                ["schtasks.exe", *args],
+                capture_output=True, text=True, timeout=15,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return r.returncode, ((r.stdout or "") + (r.stderr or "")).strip()
         except Exception as exc:
-            self.set_note(f"启动失败：{exc}", RED)
+            return -1, str(exc)
+
+    def _schtasks_elevated(self, *args):
+        quoted = ",".join("'" + a.replace("'", "''") + "'" for a in args)
+        cmd = ("Start-Process -FilePath 'schtasks.exe' "
+               f"-ArgumentList {quoted} -Verb RunAs -Wait -WindowStyle Hidden")
+        try:
+            r = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-Command", cmd],
+                capture_output=True, text=True, timeout=120,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return r.returncode
+        except Exception:
+            return -1
+
+    def _change_task(self, enable: bool):
+        flag = "/enable" if enable else "/disable"
+        code, msg = self._schtasks("/change", "/tn", TASK_NAME, flag)
+        if code == 0:
+            return True, ""
+        code2 = self._schtasks_elevated("/change", "/tn", TASK_NAME, flag)
+        if code2 == 0:
+            return True, ""
+        return False, (msg or f"schtasks 返回码 {code}")
+
+    def _terminate_pid(self, pid):
+        try:
+            pid = int(pid)
+        except (TypeError, ValueError):
+            return
+        if pid <= 0:
+            return
+        h = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+        if h:
+            kernel32.TerminateProcess(h, 0)
+            kernel32.CloseHandle(h)
+
+    def _update_autostart_label(self):
+        if self.service_enabled:
+            self.lbl_autostart.configure(text="登录时自动启动", fg=GREEN, font=FONT_B)
+        else:
+            self.lbl_autostart.configure(text="已关闭自启", fg=RED, font=FONT_B)
+
+    def start_agent(self):
+        self._change_task(enable=True)
+        code, msg = self._schtasks("/run", "/tn", TASK_NAME)
+        if code == 0:
+            self.service_enabled = True
+            self._update_autostart_label()
+            self.set_note("已启动后台服务，请稍候…", ACCENT)
+        else:
+            self.set_note(f"启动服务失败：{msg or ('返回码 ' + str(code))}", RED)
+        self.root.after(1500, self.refresh)
+
+    def stop_agent(self):
+        state = read_json(STATE_PATH)
+        self._terminate_pid(state.get("agent_pid") or self.agent_pid)
+        self._terminate_pid(state.get("worker_pid"))
+        ok, err = self._change_task(enable=False)
+        self.service_enabled = not ok
+        self._update_autostart_label()
+        if ok:
+            self.set_note("后台服务已停止，自启已关闭", GREEN)
+        else:
+            self.set_note(f"服务进程已停止，但关闭自启失败：{err}", YELLOW)
         self.root.after(1500, self.refresh)
 
     def release(self):
@@ -464,7 +537,7 @@ class Panel:
 
     def refresh(self):
         state = read_json(STATE_PATH)
-        agent_pid = self.agent_pid or state.get("agent_pid")
+        agent_pid = state.get("agent_pid") or self.agent_pid
         worker_pid = state.get("worker_pid")
         worker_alive = process_alive(worker_pid)
         if not worker_alive:
