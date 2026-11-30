@@ -279,7 +279,8 @@ class Panel:
                  text="锁屏后正对摄像头即可自动解锁。\n"
                       "识别失败不影响密码 / PIN / 指纹登录。\n"
                       "重新录入后新模板立即生效。\n"
-                      "切换摄像头后识别进程会自动重启。",
+                      "切换摄像头后识别进程会自动重启。\n"
+                      "识别满 3 次自动释放内存，服务保持常驻。",
                  bg=CARD, fg=MUTED, font=("Segoe UI", 9), anchor="nw",
                  justify="left", wraplength=320).pack(fill="both", expand=True)
 

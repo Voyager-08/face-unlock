@@ -23,6 +23,10 @@ _last_use = [time.time()]
 # 所以在收到锁屏事件时提前打开并一直持有，识别时复用。
 _held_cap = None
 _hold = False
+# 识别满 3 次自动释放内存：未锁屏时立即退出识别进程；锁屏期间保持摄像头到解锁再退出
+RECOGNIZE_LIMIT = 3
+_recognize_count = [0]
+_exit_after_hold = [False]
 
 
 def log(msg: str) -> None:
@@ -257,12 +261,31 @@ def main() -> int:
                 response = release_hold()
             elif cmd == "recognize":
                 response = recognize(engine, tpl, threshold, args, request)
+                _recognize_count[0] += 1
                 log(f"recognize -> ok={response.get('ok')} reason={response.get('reason')} "
-                    f"best={response.get('best')}")
+                    f"best={response.get('best')} count={_recognize_count[0]}")
             else:
                 response = {"ok": False, "error": "unknown_command"}
             win32file.WriteFile(pipe, (json.dumps(response) + "\n").encode("utf-8"))
             win32file.FlushFileBuffers(pipe)
+            if cmd == "recognize" and _recognize_count[0] >= RECOGNIZE_LIMIT:
+                if _hold:
+                    _exit_after_hold[0] = True
+                    log(f"recognize limit {RECOGNIZE_LIMIT} reached; keep camera until unlock")
+                else:
+                    log(f"recognize limit {RECOGNIZE_LIMIT} reached; auto release memory")
+                    try:
+                        PID_FILE.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    os._exit(0)
+            if cmd == "release_hold" and _exit_after_hold[0]:
+                log("unlocked after recognize limit; worker exiting")
+                try:
+                    PID_FILE.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                os._exit(0)
         except pywintypes.error as exc:
             log(f"pipe error: {exc}")
         try:
